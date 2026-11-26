@@ -120,15 +120,35 @@ const Utils = {
     },
 
     // ⭐ QUESTA SALVA I MINUTI CORRETTI DA MANDARE A XANO
-    createTimestamp(date, decimalHour) {
-        const h = Math.floor(decimalHour);
-        const m = Math.round((decimalHour - h) * 60);
-        return new Date(
-            date.getFullYear(),
-            date.getMonth(),
-            date.getDate(),
-            h, m, 0, 0
-        ).getTime();
+// Helper: offset di un fuso IANA a un dato istante, in ms
+_tzOffsetMs(ts, timeZone = 'Europe/Rome') {
+    const dtf = new Intl.DateTimeFormat('en-US', {
+        timeZone, hourCycle: 'h23',
+        year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', second: '2-digit'
+    });
+    const p = {};
+    dtf.formatToParts(new Date(ts)).forEach(x => p[x.type] = x.value);
+    const wallAsUTC = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second);
+    return wallAsUTC - ts;
+},
+
+// ⭐ Ore di Firenze, SEMPRE, da qualunque browser
+createTimestamp(date, decimalHour) {
+    const h = Math.floor(decimalHour);
+    const m = Math.round((decimalHour - h) * 60);
+    const target = Date.UTC(date.getFullYear(), date.getMonth(), date.getDate(), h, m, 0, 0);
+    let ts = target - this._tzOffsetMs(target);
+    ts = target - this._tzOffsetMs(ts);   // 2° passaggio: bordi DST
+    return ts;
+},
+    _romeDecimalHour(ts) {
+        const p = {};
+        new Intl.DateTimeFormat('en-GB', {
+            timeZone: 'Europe/Rome', hourCycle: 'h23',
+            hour: '2-digit', minute: '2-digit'
+        }).formatToParts(new Date(ts)).forEach(x => p[x.type] = x.value);
+        return +p.hour + (+p.minute / 60);
     },
 
     debounce(func, wait) {
@@ -1393,13 +1413,13 @@ getAvailableHours() {
         const durationMins = parseFloat(state.currentService.duration_minutes);
         if (isNaN(durationMins)) {
             console.error(`🚨 [CRITICO] duration_minutes non è un numero valido per questo servizio! Valore:`, state.currentService.duration_minutes);
-            return false; 
+            return false;
         }
 
         const duration = durationMins / 60;
-        const start = hour; 
+        const start = hour;
         const end = hour + duration;
-        
+
         return validBookings.some(b => {
             if (b.service_id === state.currentService.id) {
                 console.log(`⏩ [DEBUG] H ${hour} - Salto prenotazione ID ${b.slot_id} perché è dello STESSO servizio (ID ${b.service_id}). Se ne occuperà la capienza slot.`);
@@ -1413,21 +1433,21 @@ getAvailableHours() {
             }
 
             const bStartT = timeField > 10000000000 ? timeField : timeField * 1000;
-            const bStart = new Date(bStartT).getHours();
-            
+            const bStart = Utils._romeDecimalHour(bStartT);                    // ⭐ FIX 1
+
             const bEndT = b.slot_end_time > 10000000000 ? b.slot_end_time : b.slot_end_time * 1000;
-            const bEnd = b.slot_end_time ? new Date(bEndT).getHours() : (bStart + 2); 
-            
+            const bEnd = b.slot_end_time ? Utils._romeDecimalHour(bEndT) : (bStart + 2);   // ⭐ FIX 2
+
             const isOverlapping = (start < bEnd && end > bStart);
-            
+
             if (isOverlapping) {
                 console.log(`🛑 [DEBUG] SOVRAPPOSIZIONE! Servizio H ${start}-${end} incrocia prenotazione altrui H ${bStart}-${bEnd} (Servizio ID: ${b.service_id})`);
             }
-            
+
             return isOverlapping;
         });
     },
-
+    
     findSlotForHour(slots, hour) {
         if (!slots || !Array.isArray(slots)) return null;
         const ts = Utils.createTimestamp(state.selectedDate, hour);
